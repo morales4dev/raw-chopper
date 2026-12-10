@@ -1,0 +1,19 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "feat1-clip-extractor"
+version = "0.1.0"
+description = "Local heuristic video clip extraction for motorcycle footage."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "scenedetect>=0.7.0,<1",
+]
+
+[project.scripts]
+feat1 = "clip_extractor.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/clip_extractor"]
