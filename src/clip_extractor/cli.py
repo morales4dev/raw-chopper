@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import math
-import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -12,6 +11,16 @@ from typing import Sequence
 
 import cv2
 from scenedetect import ContentDetector, detect
+
+from rawchopper_common import (
+    collect_files,
+    create_run_directory,
+    nonnegative_float,
+    positive_float,
+    probe_duration,
+    require_executables,
+    unit_interval_float,
+)
 
 
 VIDEO_EXTENSIONS = {
@@ -62,33 +71,6 @@ class SourceResult:
     clips: tuple[ClipRecord, ...]
 
 
-def _positive_float(value: str) -> float:
-    try:
-        parsed = float(value)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError("must be a number") from exc
-    if not math.isfinite(parsed) or parsed <= 0:
-        raise argparse.ArgumentTypeError("must be a finite number greater than zero")
-    return parsed
-
-
-def _nonnegative_float(value: str) -> float:
-    try:
-        parsed = float(value)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError("must be a number") from exc
-    if not math.isfinite(parsed) or parsed < 0:
-        raise argparse.ArgumentTypeError("must be a finite number greater than or equal to zero")
-    return parsed
-
-
-def _unit_interval_float(value: str) -> float:
-    parsed = _nonnegative_float(value)
-    if parsed > 1:
-        raise argparse.ArgumentTypeError("must be between zero and one")
-    return parsed
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="feat1",
@@ -118,49 +100,49 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--clip-duration",
-        type=_positive_float,
+        type=positive_float,
         default=4.0,
         metavar="SECONDS",
         help="Target clip duration (default: 4)",
     )
     parser.add_argument(
         "--cooldown",
-        type=_nonnegative_float,
+        type=nonnegative_float,
         default=15.0,
         metavar="SECONDS",
         help="Minimum gap between selected event times (default: 15; 0 disables it)",
     )
     parser.add_argument(
         "--tolerance",
-        type=_nonnegative_float,
+        type=nonnegative_float,
         default=1.0,
         metavar="SECONDS",
         help="Maximum detector time difference for OR grouping / AND matching (default: 1)",
     )
     parser.add_argument(
         "--opencv-sample-interval",
-        type=_positive_float,
+        type=positive_float,
         default=0.5,
         metavar="SECONDS",
         help="Interval between frames analyzed by the OpenCV heuristic (default: 0.5)",
     )
     parser.add_argument(
         "--opencv-diff-threshold",
-        type=_unit_interval_float,
+        type=unit_interval_float,
         default=0.20,
         metavar="0_TO_1",
         help="Mean normalized grayscale difference threshold (default: 0.20)",
     )
     parser.add_argument(
         "--opencv-brightness-threshold",
-        type=_unit_interval_float,
+        type=unit_interval_float,
         default=0.10,
         metavar="0_TO_1",
         help="Normalized mean-brightness-change threshold (default: 0.10)",
     )
     parser.add_argument(
         "--scenedetect-threshold",
-        type=_positive_float,
+        type=positive_float,
         default=27.0,
         metavar="VALUE",
         help="PySceneDetect ContentDetector threshold (default: 27)",
@@ -169,51 +151,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def collect_video_files(inputs: Sequence[Path]) -> list[Path]:
-    found: dict[Path, Path] = {}
-    for input_path in inputs:
-        if not input_path.exists():
-            raise FileNotFoundError(f"input path does not exist: {input_path}")
-        if input_path.is_file():
-            if input_path.suffix.lower() not in VIDEO_EXTENSIONS:
-                raise ValueError(f"unsupported video extension: {input_path}")
-            resolved = input_path.resolve()
-            found[resolved] = input_path
-            continue
-        if not input_path.is_dir():
-            raise ValueError(f"input path is neither a file nor a directory: {input_path}")
-        for path in sorted(input_path.rglob("*")):
-            if path.is_file() and path.suffix.lower() in VIDEO_EXTENSIONS:
-                resolved = path.resolve()
-                found[resolved] = path
-    if not found:
-        raise ValueError("no supported video files found in the input path(s)")
-    return [found[key] for key in sorted(found)]
-
-
-def probe_duration(video_path: Path, ffprobe: str) -> float:
-    command = [
-        ffprobe,
-        "-v",
-        "error",
-        "-show_entries",
-        "format=duration",
-        "-of",
-        "default=noprint_wrappers=1:nokey=1",
-        str(video_path),
-    ]
-    result = subprocess.run(command, capture_output=True, text=True, check=False)
-    if result.returncode != 0:
-        message = result.stderr.strip() or "ffprobe did not provide an error message"
-        raise RuntimeError(f"ffprobe failed for {video_path}: {message}")
-    try:
-        duration = float(result.stdout.strip())
-    except ValueError as exc:
-        raise RuntimeError(
-            f"ffprobe returned no usable duration for {video_path}: {result.stdout.strip()!r}"
-        ) from exc
-    if not math.isfinite(duration) or duration <= 0:
-        raise RuntimeError(f"ffprobe returned an invalid duration for {video_path}: {duration}")
-    return duration
+    return collect_files(inputs, VIDEO_EXTENSIONS, "video")
 
 
 def detect_with_opencv(
@@ -516,24 +454,12 @@ def write_summary(
     summary_path.write_text("\n".join(lines), encoding="utf-8")
 
 
-def create_run_directory(output_base: Path) -> Path:
-    run_name = datetime.now().astimezone().strftime("run-%Y%m%d-%H%M%S-%f")
-    run_directory = output_base / run_name
-    run_directory.mkdir(parents=True, exist_ok=False)
-    return run_directory
-
-
 def run(args: argparse.Namespace) -> Path:
     inputs = args.inputs or [DEFAULT_INPUT]
     video_files = collect_video_files(inputs)
-    ffmpeg = shutil.which("ffmpeg")
-    ffprobe = shutil.which("ffprobe")
-    if ffmpeg is None or ffprobe is None:
-        missing = [name for name, path in (("ffmpeg", ffmpeg), ("ffprobe", ffprobe)) if path is None]
-        raise RuntimeError(
-            f"required executable(s) not found: {', '.join(missing)}; "
-            "install the FFmpeg utilities and verify they are on PATH"
-        )
+    tools = require_executables("ffmpeg", "ffprobe")
+    ffmpeg = tools["ffmpeg"]
+    ffprobe = tools["ffprobe"]
 
     run_directory = create_run_directory(args.output_dir)
     results: list[SourceResult] = []

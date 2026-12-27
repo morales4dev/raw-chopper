@@ -3,17 +3,24 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "feat1-clip-extractor"
-version = "0.1.0"
-description = "Local heuristic video clip extraction for motorcycle footage."
+name = "raw-chopper"
+version = "0.2.0"
+description = "Turn long raw motorcycle footage into short clips and music-driven breakdowns."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "scenedetect>=0.7.0,<1",
+    "librosa>=0.10",
+    "numpy",
 ]
 
 [project.scripts]
 feat1 = "clip_extractor.cli:main"
+feat2 = "track_breakdown.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/clip_extractor"]
+packages = [
+    "src/clip_extractor",
+    "src/rawchopper_common",
+    "src/track_breakdown",
+]

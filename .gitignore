@@ -221,3 +221,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# RawChopper media: keep the folder structure, never the footage, music or exports
+gallery/**
+!gallery/*/
+!gallery/*/.gitkeep
